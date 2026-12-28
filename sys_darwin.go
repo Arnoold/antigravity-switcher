@@ -212,6 +212,24 @@ func fileLock() (func(), error) {
 	return func() { f.Close() }, nil
 }
 
+// openTerminal 打开系统终端运行 agy。用 .command 文件，不需要自动化权限，也会用用户设的默认终端。
+func openTerminal(agy, dir string) error {
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	f := filepath.Join(dir, termScript)
+	s := "#!/bin/zsh\ncd " + q(dir) + "\nclear\n" +
+		"print '在下面登录要添加的谷歌号。看到输入框和你的邮箱就是登录好了，换号台会自动保存。\\n'\necho $$ > pid\nexec " + q(agy) + "\n"
+	if err := os.WriteFile(f, []byte(s), 0o700); err != nil {
+		return err
+	}
+	if os.Getenv("AGT_NO_WINDOW") != "" {
+		return nil
+	}
+	return exec.Command("/usr/bin/open", f).Run()
+}
+
+// closeTerm 关掉登录用的 agy。
+func closeTerm(pid int, force bool) error { return terminate(pid, force) }
+
 func hideWindow(*exec.Cmd) {}
 
 func detach(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }

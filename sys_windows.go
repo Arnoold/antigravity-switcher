@@ -204,6 +204,30 @@ func fileLock() (func(), error) {
 	return func() { syscall.CloseHandle(syscall.Handle(h)) }, nil
 }
 
+// openTerminal 用 start 开一个新的命令行窗口运行 agy。
+func openTerminal(agy, dir string) error {
+	if os.Getenv("AGT_NO_WINDOW") != "" {
+		return nil
+	}
+	c := exec.Command("cmd.exe")
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000,
+		CmdLine: `cmd.exe /s /c "start "Antigravity" /D "` + dir + `" "` + agy + `""`}
+	if err := c.Run(); err != nil {
+		return err
+	}
+	// 打开前确认过没有别的 agy，现在这个就是刚开的。
+	p, err := findBusy()
+	for _, x := range p {
+		if !x.App {
+			return os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprint(x.PID)), 0o600)
+		}
+	}
+	return err
+}
+
+// closeTerm 关掉登录用的 agy 和它的子进程。
+func closeTerm(pid int, _ bool) error { return killApp(pid) }
+
 func hideWindow(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 }

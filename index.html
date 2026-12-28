@@ -37,6 +37,8 @@ header{display:flex;align-items:center;gap:12px;margin-bottom:16px}header svg{wi
 dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:10px 0}dt{color:var(--sub)}dd{margin:0;overflow-wrap:anywhere}.sub{font-size:12.5px;color:var(--sub)}.box h2{font-size:16px;font-weight:650}
 .acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}input{height:36px;width:100%;border:1px solid var(--line2);border-radius:10px;background:var(--bg);color:var(--ink);padding:0 12px;font:inherit}.name{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 6px}.name input{flex:1 1 220px}
 ol{padding-left:20px;margin:12px 0 0}ol li+li{margin-top:16px}ol label{display:block;margin-bottom:6px}
+fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px;border:0;margin:12px 0 10px;padding:0}legend{padding:0;margin-bottom:6px;font-size:12.5px;color:var(--sub)}fieldset label{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border:1px solid var(--line2);border-radius:12px;font-size:12.5px;color:var(--sub);cursor:pointer}fieldset label:has(:checked){border-color:var(--blue);background:var(--tint)}fieldset label:hover{border-color:var(--blue)}fieldset b{display:block;font-size:14px;font-weight:600;color:var(--ink)}fieldset input{width:16px;height:16px;margin:3px 0 0;padding:0;flex:none;accent-color:var(--blue)}
+.wait{display:flex;align-items:center;gap:9px;margin-top:8px;color:var(--ok)}.wait::before{content:"";flex:none;width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .9s linear infinite}
 /* 其他号 */
 .lh{font-size:14px;font-weight:600;margin:20px 4px 8px}.lh span{font-weight:400;color:var(--sub);margin-left:6px}
 #list{background:var(--panel);border:1px solid var(--line);border-radius:14px}.row{display:grid;grid-template-columns:200px minmax(0,1fr) auto;gap:8px 24px;align-items:center;padding:14px 10px 14px 18px}.row+.row{border-top:1px solid var(--line)}
@@ -53,7 +55,7 @@ dialog .why{color:var(--red)}.foot{display:grid;gap:8px;margin-top:18px}.foot.tw
 #toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,10px);z-index:9;max-width:calc(100vw - 32px);padding:10px 20px;border-radius:22px;background:var(--ink);color:var(--bg);box-shadow:0 8px 26px var(--shade);opacity:0;transition:opacity .18s,transform .18s;pointer-events:none}#toast.on{opacity:1;transform:translate(-50%,0)}
 @media(max-width:760px){.row{grid-template-columns:minmax(0,1fr) auto}.q{grid-column:1/-1;grid-row:2;padding-right:8px}}
 @media(max-width:520px){main{padding:14px 12px 28px}.q .m{grid-template-columns:120px 1fr 58px}.rs{grid-column:2/-1}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}button.busy::before{animation-duration:3s}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}button.busy::before,.wait::before{animation-duration:3s}}
 </style></head><body><main>
 <header><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1f5fd0"/><path d="M8 11h10V7l6 5.3-6 5.2v-4H8zM24 21H14v4l-6-5.3 6-5.2v4h10z" fill="#fff"/></svg><h1>Antigravity 换号台<small id="ver"></small></h1><button class="p" id="add">添加新号</button></header>
 <div id="warn" class="box alert" hidden></div><div id="err" class="box alert" role="alert" hidden></div><div id="done" class="box info" role="status" hidden></div>
@@ -65,31 +67,33 @@ dialog .why{color:var(--red)}.foot{display:grid;gap:8px;margin-top:18px}.foot.tw
 <details><summary>使用说明</summary><ul>
 <li>一台电脑同一时间只能登录一个号。Antigravity、Antigravity IDE 和终端里的 agy 共用这个登录，加号、切换前要全部关闭，没关时会列出来问你。</li>
 <li>加新号：点右上角「添加新号」，打开授权链接登录，再把授权码粘贴回来。以后切换不用再授权。</li>
+<li>谷歌要求验证账号时，网页授权会失败，改选「在终端里授权」。它会打开官方的 agy，你在里面登录、验证，登录好自动保存。</li>
 <li>某个号提示登录失效时，点它的「重新授权」，不用删掉重加。</li>
-<li>也可以在终端的 agy 里退出再登录新号，回来点「保存这个号」。退出前先确认旧号已经保存。</li>
 <li>额度显示的是还剩多少，和 agy 里一样。免费版只有 1 条，Ultra 有 4 条。会员等级和额度一起查，自动查最多 3 小时一次，也可以点「查额度」。只能查正在用的号，其他号只显示每周额度，是上次查到的数字。</li>
 <li>切换不会换 IP，所有号都走这台电脑当前的网络。</li>
 <li>登录凭据保存在本机系统的凭据库里，不会发到别处。</li></ul></details>
 </main><dialog id="dlg" aria-labelledby="dlgT"></dialog><dialog id="sure" aria-labelledby="sureT"></dialog><div id="toast" role="status"></div><script>
-const $=i=>document.getElementById(i);let S=null,busy=false,dead=false,mode=null,kill=null,qBusy=false,qErr='',qLast={},N=null,nBusy=false,R=null,open=null,hit=null;
+const $=i=>document.getElementById(i);let S=null,busy=false,dead=false,mode=null,kill=null,qBusy=false,qErr='',qLast={},N=null,nBusy=false,R=null,L0=null,open=null,hit=null;
 function el(t,p={},...k){const e=Object.assign(document.createElement(t),p);e.append(...k);return e}
 const btn=(textContent,onclick,className='',ariaLabel=null)=>el('button',{textContent,onclick,className,ariaLabel});
 // 报错里的谷歌链接（比如要求验证）做成可以直接点的
-function err(m){const u=(m||'').match(/https:\/\/[\w.-]*google\.com\/[^\s"'，。）)]*/),b=[];if(u){const cp=btn('复制链接',async()=>{try{await navigator.clipboard.writeText(u[0]);cp.textContent='已复制'}catch{prompt('手动复制这个链接',u[0])}});b.push(btn('打开链接',()=>window.open(u[0],'_blank','noopener'),'p'),cp);m=m.replace(u[0],'（见下面的按钮）')}
+function err(m){const need=/verification is required/i.test(m||''),l=L0||{},u=(m||'').match(/https:\/\/[\w.-]*google\.com\/[^\s"'，。）)]*/),b=[];if(u){const cp=btn('复制链接',async()=>{try{await navigator.clipboard.writeText(u[0]);cp.textContent='已复制'}catch{prompt('手动复制这个链接',u[0])}});b.push(btn(need?'打开验证链接':'打开链接',()=>window.open(u[0],'_blank','noopener'),need?'':'p'),cp);m=m.replace(u[0],'').replace(/\s*[(（]\s*[)）]/,'').trim()}
+ if(need)b.unshift(btn('在终端里授权',()=>call('term',{name:l.name||'',again:!!l.want},'正在打开终端…'),'p'));
  $('err').hidden=!m;$('err').replaceChildren(...(m?[el('p',{textContent:m}),el('div',{className:'acts'},...b,btn('知道了',()=>err('')))]:[]))}
 // 切完以后，刚才关掉的客户端可以一键重新打开
 function reopen(l){const d=$('done');d.hidden=!l;d.replaceChildren(...(l?[el('span',{textContent:'换好了。要重新打开刚才的程序吗？'}),el('div',{className:'acts'},...l.map(n=>btn('打开 '+n,()=>{reopen();call('open',{name:n},'正在打开…')},'go')),btn('不用',()=>reopen()))]:[]))}
+function note(m){const d=$('done');d.hidden=!m;d.replaceChildren(...(m?[el('span',{textContent:m}),el('div',{className:'acts'},btn('知道了',()=>note()))]:[]))}
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(t.t);t.t=setTimeout(()=>t.classList.remove('on'),4500)}
 function sure(title,text,yes,danger){const d=$('sure');return new Promise(ok=>{d.oncancel=e=>{e.preventDefault();d.close();ok(false)};const no=btn('取消',()=>{d.close();ok(false)});
  d.replaceChildren(el('h2',{id:'sureT',textContent:title}),el('p',{textContent:text}),el('div',{className:'foot two'},no,btn(yes,()=>{d.close();ok(true)},danger?'kill':'p')));d.showModal();no.focus()})}
 // 点了哪个按钮，哪个按钮转圈；回车提交时转表单的主按钮
 addEventListener('click',e=>{hit=e.target.closest('button')},true);
-async function call(op,body,wait){if(busy||dead)return;busy=true;const b=body&&(hit&&hit.isConnected&&!hit.closest('#sure')?hit:kill?null:document.querySelector('#form button.p'));hit=null;
+async function call(op,body,wait){if(busy||dead)return;busy=true;if(S&&S.login)L0=S.login;const b=body&&(hit&&hit.isConnected&&!hit.closest('#sure')?hit:kill?null:document.querySelector('#form button.p'));hit=null;
  document.querySelectorAll('button').forEach(b=>b.disabled=true);if(b&&wait){b.textContent=wait;b.classList.add('busy')}if(body){err('');reopen()}
  let ok=false;try{const r=await fetch(op,body?{method:'POST',body:JSON.stringify(body)}:{});if(!r.ok)throw 0;S=await r.json();ok=!S.error&&!S.busy;open=null;
   if(S.needNet){busy=false;draw();net();if(await sure('网络好像不对',S.needNet+'。这时候继续，可能登录失败，或者触发谷歌的安全检查。','仍要继续'))return call(op,{...body,net:true},wait);return false}
   if(body||!kill)kill=S.busy?{op,body:{...body,close:undefined},procs:S.busy,why:S.error}:null;
-  if(S.error&&!kill)err(S.error);if(S.msg)toast(S.msg);if(S.reopen&&S.reopen.length)reopen(S.reopen);if(body&&(kill||ok&&op!='add'))mode=null}
+  if(S.error&&!kill)err(S.error);if(S.msg)toast(S.msg);if(S.note)note(S.note);if(S.reopen&&S.reopen.length)reopen(S.reopen);if(body&&(kill||ok&&op!='add'))mode=null}
  catch{busy=false;gone();return false}
  busy=false;draw();running();if(ok&&due())quota();return ok}
 // 自动查额度：同一个号 3 小时最多一次（重开窗口也算），没查成也等 3 小时；手动点不限
@@ -109,9 +113,9 @@ function netView(){const d=$('doc'),l=N&&N.login;$('net').className='stat '+(nBu
  d.replaceChildren(el('h2',{textContent:'网络体检'}),...(N&&!nBusy?[el('dl',{},el('dt',{textContent:'授权、查额度'}),el('dd',{textContent:line(N.login)}),el('dt',{textContent:'终端直接运行'}),el('dd',{textContent:line(N.term)}),el('dt',{textContent:'结论'}),el('dd',{textContent:N.level=='ok'?'两边出口一致，都能连上谷歌':N.tip}))]:[el('p',{textContent:nBusy?'正在检查…':'没查成，请重新检查'})]),
   el('p',{className:'sub',textContent:'「终端直接运行」指终端里没有另外设代理时 agy 走的线路。出口 IP 用 Cloudflare 查，如果代理软件给不同网站分了不同线路，谷歌看到的 IP 可能不一样。'}),el('div',{className:'acts'},Object.assign(btn('重新检查',net),{disabled:nBusy})))}
 // 哪些程序还开着：不用等到点切换才知道
-async function running(){if(dead||document.hidden)return;try{const r=await fetch('running');const x=r.ok?await r.json():null;R=x&&x.procs;if(x&&x.ended&&S&&S.login&&!busy)call('state')}catch{R=null}if(!dead)runView()}
+async function running(){if(dead||document.hidden)return;try{const r=await fetch('running');const x=r.ok?await r.json():null;R=x&&x.procs;if(x&&!x.login&&S&&S.login&&!busy)call('state')}catch{R=null}if(!dead)runView()}
 function runView(){const c={};for(const p of R||[]){const n=p.desc.split('，')[0];c[n]=(c[n]||0)+1}const t=Object.entries(c).map(([n,k])=>n=='agy'?'agy '+k+' 个':n).join('、');
- $('run').className='stat '+(!R?'':t?'warn':'ok');$('run').replaceChildren(el('b',{textContent:!R?'程序状态查不到':t?t+' 开着':'程序都关了'}),'',el('span',{textContent:!R?'切换时会再检查一次':S&&S.login?t?'授权完成前先关掉它们':'授权完成前先别打开':t?'切换、加号前要先关闭':'可以直接切换'}))}
+ $('run').className='stat '+(!R?'':t?'warn':'ok');$('run').replaceChildren(el('b',{textContent:!R?'程序状态查不到':t?t+' 开着':'程序都关了'}),'',el('span',{textContent:!R?'切换时会再检查一次':S&&S.login&&S.login.term?t?'登录用的终端先别关':'终端没弹出来，就点「重新打开终端」':S&&S.login?t?'授权完成前先关掉它们':'授权完成前先别打开':t?'切换、加号前要先关闭':'可以直接切换'}))}
 const short=g=>g.replace(/ models$/i,'').replace(' and ','/');
 function meter(i,row){const w={weekly:'每周','5h':'5 小时',daily:'每日'}[i.window]||i.window,r=i.reset?new Date(i.reset):null,past=r&&r<new Date(),p=past?100:i.left<0?null:i.left>0&&i.left<.01?1:Math.floor(i.left*100+1e-6),lv=p==null?'':p<=10?'x':p<=25?'w':'',f=el('i',{className:lv});f.style.width=(p||0)+'%';
  const track=el('div',{className:'track'},f),left=el('span',{className:'left '+lv+(p===0?' z':''),textContent:past?'已重置':p==null?'未知':p?'剩 '+p+'%':'已用完'}),rs=r&&!past?after(r):'',tip=r&&!past?clock(r)+' 重置':'';
@@ -135,29 +139,32 @@ function list(){const cur=S.current.toLowerCase(),at=S.accounts.find(a=>a.email.
  L.replaceChildren(...rest.map(a=>el('div',{className:'row'},el('div',{className:'who'},el('div',{className:'nm'},a.name,...tier(a)),el('div',{className:'em',textContent:a.email,title:a.email}),a.quota?el('div',{className:'old',textContent:'额度'+ago(a.quota.at)+'查的'}):''),
   el('div',{className:'q'},...(a.expired?[el('span',{className:'bad',textContent:'登录已失效，要重新授权'})]:a.quota?a.quota.items.filter(i=>i.window!='5h').map(i=>meter(i,true)):[el('span',{className:'sub',textContent:'切换到这个号后才能查额度'})])),
   el('div',{className:'ops'},a.expired?btn('重新授权',()=>redo(a),'go','重新授权 '+a.name):btn('切换',()=>call('use',{name:a.name},'切换中'),'go','切换到 '+a.name),more(a)))))}
-function ask(title,val,yes,go,hint,empty){mode={title,val,yes,go,hint,empty};err('');draw();scrollTo(0,0);$('nm').focus();$('nm').select()}
+function ask(title,val,yes,go,hint,empty,how){mode={title,val,yes,go,hint,empty,how};err('');draw();scrollTo(0,0);$('nm').focus();$('nm').select()}
 function draw(){if(dead)return;$('ver').textContent='v'+S.version;$('add').disabled=false;$('add').hidden=!!S.login||!!mode;$('warn').hidden=!S.warn;$('warn').textContent=S.warn;list();form();netView();runView();dialog()}
 function form(){const f=$('form');f.hidden=!S.login&&!mode;
- if(S.login){mode=null;const keep=f.dataset.url==S.login.url?$('code').value:'';f.dataset.url=S.login.url;
+ if(S.login&&S.login.term){mode=null;f.dataset.url='';const w=S.login.want;f.replaceChildren(el('h2',{textContent:w?'在终端里重新授权「'+S.login.name+'」':S.login.name?'在终端里添加「'+S.login.name+'」':'在终端里添加新号'}),
+  el('p',{className:'wait',role:'status',textContent:'正在等你登录，登录好会自动保存'}),el('ol',{},...['在弹出的终端窗口里，选「Continue with Google」，按回车。',(w?'打开它给的链接，选 '+w+' 登录并同意':'打开它给的链接，登录要添加的谷歌号并同意')+'，再把授权码粘贴回终端，按回车。','如果要你验证账号，打开它给的验证链接，按提示做完。'].map(t=>el('li',{textContent:t}))),
+  el('div',{className:'acts'},btn('重新打开终端',()=>call('term',{},'正在打开…')),btn('取消',()=>call('cancel',{},'正在取消…'))))}
+ else if(S.login){mode=null;const keep=f.dataset.url==S.login.url?$('code').value:'';f.dataset.url=S.login.url;
   const code=el('input',{id:'code',value:keep,autocomplete:'off',placeholder:'授权码，或 https://antigravity.google/… 整条网址'}),done=()=>call('finish',{code:code.value},'正在登录…');code.onkeydown=e=>{if(e.key=='Enter'&&!e.isComposing)done()};
   const copy=btn('复制链接',async()=>{try{await navigator.clipboard.writeText(S.login.url);copy.textContent='已复制'}catch{prompt('手动复制这个链接',S.login.url)}}),fin=btn(S.login.want?'完成授权':'完成添加',done,'p');
   f.replaceChildren(el('h2',{textContent:S.login.want?'重新授权「'+S.login.name+'」':S.login.name?'添加「'+S.login.name+'」':'添加新号'}),el('ol',{},
    el('li',{},S.login.want?'打开授权链接，选 '+S.login.want+' 登录并同意。要选对，选成别的号不会保存。':'打开授权链接，登录要添加的谷歌号并同意。也可以复制到别的浏览器里打开。',el('div',{className:'acts'},btn('打开授权链接',()=>window.open(S.login.url,'_blank','noopener'),'go'),copy)),
-   el('li',{},el('label',{htmlFor:'code',textContent:'授权后，把页面上的授权码或地址栏的整条网址粘贴到这里。'}),code)),el('div',{className:'acts'},fin,btn('取消',()=>call('cancel',{},'正在取消…'))))}
- else{delete f.dataset.url;f.replaceChildren();if(mode){const m=mode,i=el('input',{id:'nm',value:m.val,maxLength:40,autocomplete:'off',placeholder:m.empty||'起个好认的名字'});i.setAttribute('aria-label','名字');
+   el('li',{},el('label',{htmlFor:'code',textContent:'授权后，把页面上的授权码或地址栏的整条网址粘贴到这里。'}),code)),el('div',{className:'acts'},fin,btn('改用终端授权',()=>call('term',{},'正在打开终端…')),btn('取消',()=>call('cancel',{},'正在取消…'))))}
+ else{delete f.dataset.url;f.replaceChildren();if(mode){const m=mode,i=el('input',{id:'nm',value:m.val,maxLength:40,autocomplete:'off',placeholder:m.empty||'起个好认的名字'});i.setAttribute('aria-label','名字');i.oninput=()=>{m.val=i.value};
   const go=()=>{m.val=i.value.trim();m.go(m.val)};i.onkeydown=e=>{if(e.key=='Enter'&&!e.isComposing)go();if(e.key=='Escape'){mode=null;draw()}};
-  f.append(el('h2',{textContent:m.title}),el('div',{className:'name'},i,btn(m.yes,go,'p'),btn('取消',()=>{mode=null;err('');draw()})),...(m.hint?[el('p',{className:'sub',textContent:m.hint})]:[]))}}}
-function dialog(){const d=$('dlg');if(!kill){if(d.open)d.close();return}const k=kill,app=k.procs.some(p=>p.app),what={add:'添加新号',relogin:'重新授权'}[k.op]||'切换';
+  f.append(el('h2',{textContent:m.title}),el('div',{className:'name'},i,btn(m.yes,go,'p'),btn('取消',()=>{mode=null;err('');draw()})),...(m.how?[el('fieldset',{},el('legend',{textContent:'授权方式'}),...[['web','网页授权','步骤少。打开链接登录，把授权码粘贴回来。'],['term','在终端里授权','用官方的 agy 登录。谷歌要求验证账号时选这个，能当场验证完。']].map(([v,t,s])=>el('label',{},el('input',{type:'radio',name:'how',value:v,checked:m.how==v,onchange:()=>{m.how=v}}),el('span',{},el('b',{textContent:t}),s))))]:[]),...(m.hint?[el('p',{className:'sub',textContent:m.hint})]:[]))}}}
+function dialog(){const d=$('dlg');if(!kill){if(d.open)d.close();return}const k=kill,app=k.procs.some(p=>p.app),what={add:'添加新号',relogin:'重新授权',term:k.body.again?'重新授权':'添加新号'}[k.op]||'切换';
  const force=btn('强制全部关闭并继续',async()=>{if(await sure('强制关闭这 '+k.procs.length+' 个程序？','正在执行的任务会中断'+(app?'，包括在 IDE 里运行的 Claude Code。没保存的文件可能丢失。':'。'),'强制关闭',true)){hit=force;call(k.op,{...k.body,close:k.procs.map(p=>p.pid)},'正在关闭…')}},'kill');
  const again=btn('我关好了，再检测一次',async()=>{await call(k.op,k.body,'正在检测…');if(kill){kill.why='还有 '+kill.procs.length+' 个没关，关掉后再检测。';dialog()}},'p');
  d.replaceChildren(el('h2',{id:'dlgT',textContent:'先关闭这些程序，再'+what}),el('p',{className:'sub',textContent:'它们共用同一个登录。客户端要完全退出（Mac 按 Cmd+Q），只关窗口不算。'}),
   el('ul',{},...k.procs.map(p=>{const[n,...r]=p.desc.split('，');return el('li',{},el('b',{textContent:n}),el('span',{textContent:[...r,'进程 '+p.pid].join('，')}))})),...(k.why?[el('p',{className:'why',role:'alert',textContent:k.why})]:[]),
   el('div',{className:'foot'},again,force,btn('取消',()=>{kill=null;draw()})));if(!d.open)d.showModal();again.focus()}
 $('dlg').addEventListener('cancel',e=>{e.preventDefault();if(!busy){kill=null;draw()}});
-$('add').onclick=()=>ask('添加新号','','下一步',n=>call('add',{name:n},'正在准备链接…'),'下一步会给你谷歌授权链接。当前的号会自动保存，不用自己退出。','名字，可以不填，默认用邮箱名');
+$('add').onclick=()=>ask('添加新号','','下一步',n=>mode.how=='term'?call('term',{name:n},'正在打开终端…'):call('add',{name:n},'正在准备链接…'),'当前的号会自动保存，不用自己退出。','名字，可以不填，默认用邮箱名','web');
 addEventListener('focus',()=>{if(!busy&&!mode&&!kill&&!open&&S&&!S.login&&!$('sure').open)call('state')});
 addEventListener('click',()=>{if(open){open=null;list()}});addEventListener('keydown',e=>{if(e.key=='Escape'&&open){open=null;list()}});
-setInterval(()=>{if(S&&!busy&&!dead&&!open&&!S.login)list()},6e4);setInterval(()=>{if(!busy)running()},1e4);
+setInterval(()=>{if(S&&!busy&&!dead&&!open&&!S.login)list()},6e4);setInterval(()=>{if(!busy)running()},1e4);setInterval(()=>{if(!busy&&S&&S.login&&S.login.term)running()},3e3);document.addEventListener('visibilitychange',()=>{if(S&&!busy)running()});
 function live(){const E=new EventSource('alive');E.onerror=async()=>{E.close();try{if(!(await fetch('version')).ok)throw 0;setTimeout(live,1e3)}catch{gone()}}}
 if(innerWidth<800&&!sessionStorage.sized){sessionStorage.sized=1;try{resizeTo(920,780)}catch{}}
 live();call('state');net();

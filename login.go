@@ -18,11 +18,15 @@ type Login struct {
 	Known bool   // 登录的号以前存过
 	Name  string
 	URL   string
+	Term  bool // 在终端里授权，没有链接和授权码
 
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	exited chan struct{}
 	prev   string // 登录前的凭据，失败时写回
+	agy    string
+	seen   string // 上次看到的登录信息
+	kept   string // 取消时发现已经登录好，存下来的名字
 	unlock func()
 	mu     sync.Mutex
 	out    strings.Builder
@@ -63,47 +67,10 @@ func StartLogin(name string, closePIDs ...int) (*Login, error) {
 // startLogin 备份并移开当前登录，启动 agy login，返回授权链接。
 // 成功后必须以 Finish 或 Cancel 收尾，期间一直占着操作锁。
 // name 为空时登录后用邮箱起名；again 表示给已有的号重新授权。
-func startLogin(name string, again bool, closePIDs []int) (l *Login, err error) {
-	if name != "" || again {
-		if err := checkName(name); err != nil {
-			return nil, err
-		}
-	}
-	agy, err := findAgy()
+func startLogin(name string, again bool, closePIDs []int) (*Login, error) {
+	l, agy, err := prepare(name, again, closePIDs)
 	if err != nil {
 		return nil, err
-	}
-	opMu.Lock()
-	fu, err := fileLock()
-	if err != nil {
-		opMu.Unlock()
-		return nil, err
-	}
-	l = &Login{Name: name, exited: make(chan struct{}), unlock: func() { fu(); opMu.Unlock() }}
-	list, err := loadIndex()
-	if err == nil {
-		switch i := byName(list, name); {
-		case again && i < 0:
-			err = fmt.Errorf("没有「%s」这个号", name)
-		case again:
-			l.Want = list[i].Email
-		case i >= 0:
-			err = fmt.Errorf("已经有叫「%s」的号了，换个名字", name)
-		}
-	}
-	if err == nil {
-		err = needIdle(closePIDs)
-	}
-	if err == nil {
-		_, l.prev, err = keepLive(list)
-	}
-	if err != nil {
-		l.unlock()
-		return nil, err
-	}
-	// 只删本机这一条，不用 agy logout，避免旧号的凭据被一起作废。
-	if err := clearLive(); err != nil {
-		return nil, l.fail(err)
 	}
 	l.cmd = exec.Command(agy, "login", "--no-browser")
 	l.cmd.Env = withProxy(os.Environ())
@@ -132,6 +99,52 @@ func startLogin(name string, again bool, closePIDs []int) (l *Login, err error) 
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// prepare 关掉用户确认过的程序，保存并移开当前登录。成功后占着操作锁。
+func prepare(name string, again bool, closePIDs []int) (l *Login, agy string, err error) {
+	if name != "" || again {
+		if err := checkName(name); err != nil {
+			return nil, "", err
+		}
+	}
+	agy, err = findAgy()
+	if err != nil {
+		return nil, "", err
+	}
+	opMu.Lock()
+	fu, err := fileLock()
+	if err != nil {
+		opMu.Unlock()
+		return nil, "", err
+	}
+	l = &Login{Name: name, exited: make(chan struct{}), unlock: func() { fu(); opMu.Unlock() }}
+	list, err := loadIndex()
+	if err == nil {
+		switch i := byName(list, name); {
+		case again && i < 0:
+			err = fmt.Errorf("没有「%s」这个号", name)
+		case again:
+			l.Want = list[i].Email
+		case i >= 0:
+			err = fmt.Errorf("已经有叫「%s」的号了，换个名字", name)
+		}
+	}
+	if err == nil {
+		err = needIdle(closePIDs)
+	}
+	if err == nil {
+		_, l.prev, err = keepLive(list)
+	}
+	if err != nil {
+		l.unlock()
+		return nil, "", err
+	}
+	// 只删本机这一条，不用 agy logout，避免旧号的凭据被一起作废。
+	if err := clearLive(); err != nil {
+		return nil, "", l.fail(err)
+	}
+	return l, agy, nil
 }
 
 var secretRe = regexp.MustCompile(`(\bya29\.|\b1//|\b4/)[A-Za-z0-9_.\-]+|((?:code|state|code_challenge|access_token|refresh_token|id_token)=)[^&\s"]+`)
@@ -165,7 +178,7 @@ func explain(out string) string {
 	case strings.Contains(low, "state mismatch"):
 		tip = "粘贴的网址不是这次链接跳转出来的，请重新添加，用新链接授权"
 	case strings.Contains(low, "verification is required"):
-		tip = "谷歌要求先验证这个号。可以打开报错里的链接验证；仍不行就在终端打开 agy，在里面退出再登录这个号，然后回来点“保存这个号”"
+		tip = "谷歌要求先验证这个号。点“在终端里授权”重新登录，它要你验证时打开链接，当场验证完就能用"
 	case strings.Contains(low, "no authorization code"):
 		tip = "粘贴的内容里没有授权码"
 	case regexp.MustCompile(`proxyconnect|dial tcp|timeout|connection re|eof|no such host|deadline`).MatchString(low):
@@ -198,6 +211,12 @@ func (l *Login) stop() {
 func (l *Login) fail(cause error) error {
 	l.once.Do(func() {
 		l.stop()
+		if l.Term {
+			if l.kept = l.cancelTerm(); l.kept != "" {
+				l.unlock()
+				return
+			}
+		}
 		if l.prev != "" {
 			if err := setLive(l.prev); err != nil {
 				cause = fmt.Errorf("%v；而且没能恢复原来的号（%v），请在列表里点它的「切换」", cause, err)
@@ -224,30 +243,37 @@ func (l *Login) Finish(code string) (string, error) {
 	case <-time.After(90 * time.Second):
 		return "", l.fail(errors.New("登录超时，多半是网络连不上谷歌，请检查代理后重试"))
 	}
-	s, email, err := getLive()
+	secret, email, err := getLive()
 	if err != nil {
 		return "", l.fail(err)
 	}
-	if s == "" {
+	if secret == "" {
 		return "", l.fail(errors.New("登录没成功：" + l.reason()))
 	}
-	list, err := loadIndex()
-	if err != nil {
-		return "", l.fail(err)
-	}
-	if l.Want != "" && !strings.EqualFold(email, l.Want) {
+	if l.other(email) {
 		_ = clearLive()
 		return "", l.fail(fmt.Errorf("刚才登录的是 %s，不是「%s」的 %s，没有改动。请重新授权，在谷歌页面选对账号", email, l.Name, l.Want))
 	}
-	name := l.Name
-	if i := byEmail(list, email); i >= 0 {
-		name, l.Known = list[i].Name, true // 这个号以前存过，更新它
-	} else if name == "" {
-		name = autoName(list, email)
-	}
-	if _, err = put(list, name, s, email); err != nil {
+	name, err := l.keep(secret, email)
+	if err != nil {
 		return "", l.fail(err)
 	}
 	l.once.Do(l.unlock)
 	return name, nil
+}
+
+// keep 把刚登录的号存进列表，返回实际的名字。
+func (l *Login) keep(secret, email string) (string, error) {
+	list, err := loadIndex()
+	if err != nil {
+		return "", err
+	}
+	name := l.Name
+	if i := byEmail(list, email); i >= 0 {
+		name, l.Known = list[i].Name, true // 这个号以前存过，更新它
+	} else if name == "" || l.other(email) || byName(list, name) >= 0 {
+		name = autoName(list, email)
+	}
+	_, err = put(list, name, secret, email)
+	return name, err
 }

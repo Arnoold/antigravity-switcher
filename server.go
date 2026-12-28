@@ -29,8 +29,10 @@ type server struct {
 	login   *Login
 	pending bool
 	clients int
-	idle    time.Time         // 最后一个窗口关掉的时间
-	hello   string            // 打开时提示一次
+	idle    time.Time // 最后一个窗口关掉的时间
+	hello   string    // 打开时提示一次
+	note    string    // 终端授权的结果，显示到用户点掉
+	noteErr error
 	apps    map[string]string // 见过的客户端 → 位置，切换后可以重新打开
 	expired map[string]bool   // 登录已失效的号（小写邮箱）
 	once    sync.Once
@@ -152,6 +154,9 @@ func (s *server) watch() {
 		grace := 10 * time.Second
 		if s.login != nil {
 			grace = time.Minute
+			if s.login.Term { // 用户可能只看着终端
+				grace = 10 * time.Minute
+			}
 		}
 		done := s.clients == 0 && time.Since(s.idle) > grace
 		s.mu.Unlock()
@@ -195,7 +200,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && parts[1] == "state":
 		s.mu.Lock()
 		m := s.hello
-		s.hello = ""
+		note, noteErr := s.note, s.noteErr
+		s.hello, s.note, s.noteErr = "", "", nil
 		l := s.login
 		if l != nil && !s.pending && l.Ended() { // agy 等太久自己退了
 			s.login = nil
@@ -203,11 +209,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			l = nil
 		}
 		s.mu.Unlock()
-		var err error
+		err := noteErr
 		if l != nil {
 			err = l.fail(errors.New("这次授权等太久，已经作废，仍是原来的号。请重新开始"))
 		}
-		s.reply(w, m, err, false)
+		s.reply(w, m, err, note, false)
 	case r.Method == "GET" && parts[1] == "version":
 		_, _ = io.WriteString(w, version)
 	case r.Method == "GET" && parts[1] == "running":
@@ -218,10 +224,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.see(l)
 		s.mu.Lock()
-		ended := s.login != nil && !s.pending && s.login.Ended()
+		on := s.login != nil && (s.pending || !s.login.Ended())
 		s.mu.Unlock()
 		h.Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"procs": append([]Proc{}, l...), "ended": ended})
+		_ = json.NewEncoder(w).Encode(map[string]any{"procs": append([]Proc{}, l...), "login": on})
 	case r.Method == "GET" && parts[1] == "net":
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(netReport(0))
@@ -240,13 +246,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Name, To, Code string
 			Close          []int
 			Net            bool // 网络不对也继续（用户确认过）
+			Again          bool // 终端授权：给已有的号重新授权
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in) != nil {
 			http.Error(w, "bad request", 400)
 			return
 		}
-		msg, err := s.do(parts[1], in.Name, in.To, in.Code, in.Close, in.Net)
-		s.reply(w, msg, err, err == nil && (parts[1] == "use" || parts[1] == "finish"))
+		msg, err := s.do(parts[1], in.Name, in.To, in.Code, in.Close, in.Net, in.Again)
+		s.reply(w, msg, err, "", err == nil && (parts[1] == "use" || parts[1] == "finish"))
 	default:
 		http.NotFound(w, r)
 	}
@@ -294,14 +301,14 @@ func (s *server) setExpired(email string, v bool) {
 	s.expired[strings.ToLower(email)] = v
 }
 
-func (s *server) do(op, name, to, code string, closePIDs []int, anyNet bool) (string, error) {
+func (s *server) do(op, name, to, code string, closePIDs []int, anyNet bool, again ...bool) (string, error) {
 	s.mu.Lock()
 	l, pending := s.login, s.pending
 	s.mu.Unlock()
 	if pending {
 		return "", errors.New("上一步还没做完，请稍等")
 	}
-	if l != nil && op != "finish" && op != "cancel" {
+	if l != nil && op != "finish" && op != "cancel" && op != "term" {
 		return "", errors.New("正在添加新号，请先完成或取消")
 	}
 	switch op {
@@ -338,8 +345,36 @@ func (s *server) do(op, name, to, code string, closePIDs []int, anyNet bool) (st
 	case "remove":
 		return "已删除「" + name + "」", Remove(name)
 	case "cancel":
+		s.setPending(true)
+		defer s.setPending(false)
 		s.cancelLogin()
+		if l != nil && l.kept != "" {
+			return "终端里已经登录好了，新号存成了「" + l.kept + "」", nil
+		}
 		return "已取消，仍是原来的号", nil
+	case "term": // 在终端里授权；正在网页授权就换过来，已经是终端授权就再开一次窗口
+		s.setPending(true)
+		defer s.setPending(false)
+		if l != nil && l.Term {
+			return "", l.OpenTerm()
+		}
+		if err := needNet(anyNet); err != nil {
+			return "", err
+		}
+		redo := len(again) > 0 && again[0]
+		if l != nil {
+			name, redo = l.Name, l.Want != ""
+			s.cancelLogin()
+		}
+		l, err := StartTerm(name, redo, closePIDs)
+		if err != nil {
+			return "", err
+		}
+		s.mu.Lock()
+		s.login = l
+		s.mu.Unlock()
+		go s.waitTerm(l)
+		return "", nil
 	case "add", "relogin":
 		s.setPending(true)
 		defer s.setPending(false)
@@ -358,6 +393,9 @@ func (s *server) do(op, name, to, code string, closePIDs []int, anyNet bool) (st
 		if l == nil {
 			return "", errors.New("没有进行中的登录，请重新添加")
 		}
+		if l.Term {
+			return "", errors.New("请在终端里登录，登录好会自动保存")
+		}
 		if strings.TrimSpace(code) == "" {
 			return "", errors.New("请粘贴授权码，或授权后跳转到的整条网址")
 		}
@@ -370,27 +408,69 @@ func (s *server) do(op, name, to, code string, closePIDs []int, anyNet bool) (st
 		if err != nil {
 			return "", err
 		}
-		if _, email, e := getLive(); e == nil {
-			s.setExpired(email, false)
-		}
-		if l.Want != "" {
-			return "「" + got + "」已重新授权", nil
-		}
-		if l.Known {
-			return "这个号之前存过，叫「" + got + "」，已更新并切到它", nil
-		}
-		return "已添加并切到「" + got + "」", nil
+		return s.added(l, got), nil
 	}
 	return "", errors.New("未知操作")
 }
 
+// added 说明加号、重新授权的结果。
+func (s *server) added(l *Login, got string) string {
+	_, email, err := getLive()
+	if err == nil {
+		s.setExpired(email, false)
+	}
+	switch {
+	case err == nil && l.other(email):
+		return "刚才登录的是 " + email + "，不是「" + l.Name + "」的 " + l.Want + "。已把它存成「" + got + "」并切过去；「" + l.Name + "」还要重新授权"
+	case l.Want != "":
+		return "「" + got + "」已重新授权"
+	case l.Known:
+		return "这个号之前存过，叫「" + got + "」，已更新并切到它"
+	}
+	return "已添加并切到「" + got + "」"
+}
+
+var termPoll = 2 * time.Second
+
+// waitTerm 等终端里登录好就自动保存。放在后台做，窗口被终端挡住也不耽误。
+func (s *server) waitTerm(l *Login) {
+	for range time.Tick(termPoll) {
+		s.mu.Lock()
+		cur, pending := s.login == l, s.pending
+		s.mu.Unlock()
+		if !cur {
+			return
+		}
+		if pending || !l.Signed() {
+			continue
+		}
+		s.mu.Lock()
+		if s.login != l || s.pending {
+			s.mu.Unlock()
+			continue
+		}
+		s.pending = true
+		s.mu.Unlock()
+		got, err := l.FinishTerm()
+		note := ""
+		if err == nil {
+			note = s.added(l, got) + "。终端里如果还要你验证账号或选设置，照着做完就能用；不用它了可以关掉。"
+		}
+		s.mu.Lock()
+		s.login, s.pending, s.note, s.noteErr = nil, false, note, err
+		s.mu.Unlock()
+		return
+	}
+}
+
 func (s *server) setPending(v bool) { s.mu.Lock(); s.pending = v; s.mu.Unlock() }
 
-func (s *server) reply(w http.ResponseWriter, msg string, err error, done bool) {
+func (s *server) reply(w http.ResponseWriter, msg string, err error, note string, done bool) {
 	type login struct {
 		Name string `json:"name"`
 		URL  string `json:"url"`
 		Want string `json:"want"`
+		Term bool   `json:"term"`
 	}
 	type account struct {
 		Account
@@ -404,11 +484,12 @@ func (s *server) reply(w http.ResponseWriter, msg string, err error, done bool) 
 		Login    *login    `json:"login"`
 		Warn     string    `json:"warn"`
 		Msg      string    `json:"msg"`
+		Note     string    `json:"note"`
 		Error    string    `json:"error"`
 		NeedNet  string    `json:"needNet"`
 		Reopen   []string  `json:"reopen"` // 切换前关掉的客户端
 		Version  string    `json:"version"`
-	}{Accounts: []account{}, Msg: msg, Version: version}
+	}{Accounts: []account{}, Msg: msg, Note: note, Version: version}
 	if err != nil {
 		out.Msg, out.Error = "", err.Error()
 		var b *BusyError
@@ -443,7 +524,7 @@ func (s *server) reply(w http.ResponseWriter, msg string, err error, done bool) 
 		slices.Sort(out.Reopen)
 	}
 	if s.login != nil {
-		out.Login = &login{s.login.Name, s.login.URL, s.login.Want}
+		out.Login = &login{s.login.Name, s.login.URL, s.login.Want, s.login.Term}
 	}
 	s.mu.Unlock()
 	if out.Login == nil {

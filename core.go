@@ -37,7 +37,7 @@ var (
 	selfPID      = os.Getpid() // 自己启动的 agy（查额度、授权）不算「还开着」
 )
 
-const version = "1.1.0" // build.sh 也从这里取
+const version = "1.2.0" // build.sh 也从这里取
 
 const liveAccount = "antigravity"
 

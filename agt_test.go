@@ -617,3 +617,148 @@ func TestExpiredAndEnded(t *testing.T) {
 	}
 	bad(t, func() error { _, e := s.do("open", "Antigravity", "", "", nil, false); return e }())
 }
+
+// 终端授权：不真的开终端，用一个睡着的假进程当 agy，登录信息由测试写入。
+func fakeTerm(t *testing.T) *exec.Cmd {
+	t.Helper()
+	exe, _ := os.Executable()
+	c := exec.Command(exe)
+	c.Env = append(os.Environ(), "BE_SLEEPY=1")
+	old := openTerm
+	gone := make(chan struct{})
+	openTerm = func(_, dir string) error {
+		if err := c.Start(); err != nil {
+			return err
+		}
+		go func() { _ = c.Wait(); close(gone) }()
+		return os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprintln(c.Process.Pid)), 0o600)
+	}
+	findBusy = func() ([]Proc, error) {
+		p := []Proc{{PID: 99999998, Desc: "agy，用户自己开的"}}
+		select {
+		case <-gone:
+			return p, nil
+		default:
+		}
+		if c.Process == nil {
+			return nil, nil
+		}
+		return append(p, Proc{PID: c.Process.Pid, Desc: "agy"}), nil
+	}
+	t.Cleanup(func() {
+		openTerm = old
+		if c.Process != nil {
+			_ = c.Process.Kill()
+		}
+	})
+	return c
+}
+
+func TestTermCancel(t *testing.T) {
+	setup(t)
+	putLive(t, cred("x@g.com", "t"))
+	fakeTerm(t)
+	l, err := StartTerm("b", false, nil)
+	ok(t, err)
+	wantLive(t, "")
+	if l.Signed() || termPID() == 0 {
+		t.Fatal("还没登录，终端应该开着")
+	}
+	bad(t, l.OpenTerm()) // 已经开着
+	l.Cancel()
+	wantLive(t, cred("x@g.com", "t"))
+	if termPID() != 0 || l.kept != "" || names() != "[{x x@g.com}]" {
+		t.Fatal("取消后应该关掉终端里的 agy", names())
+	}
+	ok(t, Rename("x", "a")) // 锁已经放开
+}
+
+func TestTermCancelAfterSignIn(t *testing.T) {
+	setup(t)
+	putLive(t, cred("x@g.com", "t"))
+	fakeTerm(t)
+	l, err := StartTerm("b", false, nil)
+	ok(t, err)
+	putLive(t, cred("y@g.com", "t"))
+	l.Cancel() // 其实已经登录好：保存，不关终端
+	wantLive(t, cred("y@g.com", "t"))
+	if l.kept != "b" || termPID() == 0 || names() != "[{x x@g.com} {b y@g.com}]" {
+		t.Fatal(l.kept, names())
+	}
+}
+
+func TestTermOpenFails(t *testing.T) {
+	setup(t)
+	putLive(t, cred("x@g.com", "t"))
+	old := openTerm
+	defer func() { openTerm = old }()
+	openTerm = func(string, string) error { return errors.New("x") }
+	_, err := StartTerm("b", false, nil)
+	bad(t, err)
+	wantLive(t, cred("x@g.com", "t"))
+	ok(t, Rename("x", "a"))
+}
+
+func TestTermServer(t *testing.T) {
+	old := termPoll
+	termPoll = 30 * time.Millisecond
+	defer func() { termPoll = old }()
+	for _, c := range []struct{ email, note, list string }{
+		{"y@g.com", "已添加并切到「b」", "[{x x@g.com} {b y@g.com}]"},
+		{"x@g.com", "已重新授权", "[{x x@g.com}]"},
+		{"z@g.com", "还要重新授权", "[{x x@g.com} {z z@g.com}]"},
+	} {
+		t.Run(c.email, func(t *testing.T) {
+			setup(t)
+			putLive(t, cred("x@g.com", "t"))
+			ok(t, Save("x"))
+			fakeTerm(t)
+			s := &server{}
+			name, again := "x", true
+			if c.email == "y@g.com" {
+				name, again = "b", false
+			}
+			_, err := s.do("term", name, "", "", nil, false, again)
+			ok(t, err)
+			_, err = s.do("finish", "", "", "good-code", nil, false)
+			bad(t, err)
+			putLive(t, cred(c.email, "n"))
+			for range 100 {
+				s.mu.Lock()
+				done := s.login == nil
+				s.mu.Unlock()
+				if done {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			s.mu.Lock()
+			note, e, busy := s.note, s.noteErr, s.pending
+			s.mu.Unlock()
+			if e != nil || busy || !strings.Contains(note, c.note) || names() != c.list {
+				t.Fatal(note, e, names())
+			}
+			wantLive(t, cred(c.email, "n"))
+			_ = credDel(storeService, "z")
+		})
+	}
+}
+
+// 网页授权到一半改用终端：名字和要重新授权的号都带过去。
+func TestWebToTerm(t *testing.T) {
+	setup(t)
+	putLive(t, cred("x@g.com", "t"))
+	ok(t, Save("a"))
+	s := &server{}
+	_, err := s.do("relogin", "a", "", "", nil, false)
+	ok(t, err)
+	fakeTerm(t)
+	_, err = s.do("term", "", "", "", nil, false)
+	ok(t, err)
+	if !s.login.Term || s.login.Want != "x@g.com" || s.login.Name != "a" {
+		t.Fatal(s.login)
+	}
+	_, err = s.do("cancel", "", "", "", nil, false)
+	ok(t, err)
+	wantLive(t, cred("x@g.com", "t"))
+}
