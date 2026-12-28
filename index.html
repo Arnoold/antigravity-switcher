@@ -57,7 +57,7 @@ dialog .why{color:var(--red)}.foot{display:grid;gap:8px;margin-top:18px}.foot.tw
 @media(max-width:520px){main{padding:14px 12px 28px}.q .m{grid-template-columns:120px 1fr 58px}.rs{grid-column:2/-1}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}button.busy::before,.wait::before{animation-duration:3s}}
 </style></head><body><main>
-<header><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1f5fd0"/><path d="M8 11h10V7l6 5.3-6 5.2v-4H8zM24 21H14v4l-6-5.3 6-5.2v4h10z" fill="#fff"/></svg><h1>Antigravity 换号台<small id="ver"></small></h1><button class="p" id="add">添加新号</button></header>
+<header><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1f5fd0"/><path d="M8 11h10V7l6 5.3-6 5.2v-4H8zM24 21H14v4l-6-5.3 6-5.2v4h10z" fill="#fff"/></svg><h1>Antigravity 换号台<small id="ver"></small></h1><button class="p" id="add" disabled>添加新号</button></header>
 <div id="warn" class="box alert" hidden></div><div id="err" class="box alert" role="alert" hidden></div><div id="done" class="box info" role="status" hidden></div>
 <section id="form" class="box" hidden></section>
 <section id="hero" aria-label="当前号"></section>
@@ -77,9 +77,9 @@ const $=i=>document.getElementById(i);let S=null,busy=false,dead=false,mode=null
 function el(t,p={},...k){const e=Object.assign(document.createElement(t),p);e.append(...k);return e}
 const btn=(textContent,onclick,className='',ariaLabel=null)=>el('button',{textContent,onclick,className,ariaLabel});
 // 报错里的谷歌链接（比如要求验证）做成可以直接点的
-function err(m){const need=/verification is required/i.test(m||''),l=L0||{},u=(m||'').match(/https:\/\/[\w.-]*google\.com\/[^\s"'，。）)]*/),b=[];if(u){const cp=btn('复制链接',async()=>{try{await navigator.clipboard.writeText(u[0]);cp.textContent='已复制'}catch{prompt('手动复制这个链接',u[0])}});b.push(btn(need?'打开验证链接':'打开链接',()=>window.open(u[0],'_blank','noopener'),need?'':'p'),cp);m=m.replace(u[0],'').replace(/\s*[(（]\s*[)）]/,'').trim()}
+function err(m,end){const need=/verification is required/i.test(m||''),l=L0||{},u=(m||'').match(/https:\/\/[\w.-]*google\.com\/[^\s"'，。）)]*/),b=[];if(u){const cp=btn('复制链接',async()=>{try{await navigator.clipboard.writeText(u[0]);cp.textContent='已复制'}catch{prompt('手动复制这个链接',u[0])}});b.push(btn(need?'打开验证链接':'打开链接',()=>window.open(u[0],'_blank','noopener'),need?'':'p'),cp);m=m.replace(u[0],'').replace(/\s*[(（]\s*[)）]/,'').trim()}
  if(need)b.unshift(btn('在终端里授权',()=>call('term',{name:l.name||'',again:!!l.want},'正在打开终端…'),'p'));
- $('err').hidden=!m;$('err').replaceChildren(...(m?[el('p',{textContent:m}),el('div',{className:'acts'},...b,btn('知道了',()=>err('')))]:[]))}
+ $('err').hidden=!m;$('err').replaceChildren(...(m?[el('p',{textContent:m}),el('div',{className:'acts'},...b,...(end?[]:[btn('知道了',()=>err(''))]))]:[]))}
 // 切完以后，刚才关掉的客户端可以一键重新打开
 function reopen(l){const d=$('done');d.hidden=!l;d.replaceChildren(...(l?[el('span',{textContent:'换好了。要重新打开刚才的程序吗？'}),el('div',{className:'acts'},...l.map(n=>btn('打开 '+n,()=>{reopen();call('open',{name:n},'正在打开…')},'go')),btn('不用',()=>reopen()))]:[]))}
 function note(m){const d=$('done');d.hidden=!m;d.replaceChildren(...(m?[el('span',{textContent:m}),el('div',{className:'acts'},btn('知道了',()=>note()))]:[]))}
@@ -88,17 +88,24 @@ function sure(title,text,yes,danger){const d=$('sure');return new Promise(ok=>{d
  d.replaceChildren(el('h2',{id:'sureT',textContent:title}),el('p',{textContent:text}),el('div',{className:'foot two'},no,btn(yes,()=>{d.close();ok(true)},danger?'kill':'p')));d.showModal();no.focus()})}
 // 点了哪个按钮，哪个按钮转圈；回车提交时转表单的主按钮
 addEventListener('click',e=>{hit=e.target.closest('button')},true);
-async function call(op,body,wait){if(busy||dead)return;busy=true;if(S&&S.login)L0=S.login;const b=body&&(hit&&hit.isConnected&&!hit.closest('#sure')?hit:kill?null:document.querySelector('#form button.p'));hit=null;
- document.querySelectorAll('button').forEach(b=>b.disabled=true);if(b&&wait){b.textContent=wait;b.classList.add('busy')}if(body){err('');reopen()}
- let ok=false;try{const r=await fetch(op,body?{method:'POST',body:JSON.stringify(body)}:{});if(!r.ok)throw 0;S=await r.json();ok=!S.error&&!S.busy;open=null;
-  if(S.needNet){busy=false;draw();net();if(await sure('网络好像不对',S.needNet+'。这时候继续，可能登录失败，或者触发谷歌的安全检查。','仍要继续'))return call(op,{...body,net:true},wait);return false}
-  if(body||!kill)kill=S.busy?{op,body:{...body,close:undefined},procs:S.busy,why:S.error}:null;
-  if(S.error&&!kill)err(S.error);if(S.msg)toast(S.msg);if(S.note)note(S.note);if(S.reopen&&S.reopen.length)reopen(S.reopen);if(body&&(kill||ok&&op!='add'))mode=null}
+async function call(op,body,wait){if(busy||dead)return;busy=true;if(S.login)L0=S.login;const b=hit&&hit.isConnected&&!hit.closest('#sure')?hit:kill?null:document.querySelector('#form button.p');hit=null;
+ // 只在操作期间禁用按钮，结束后原样恢复：提示框里的按钮不会重画，漏了恢复就再也点不动
+ const off=[...document.querySelectorAll('button:not(:disabled)')],on=()=>off.forEach(b=>b.disabled=false);
+ off.forEach(b=>b.disabled=true);if(b&&wait){b.textContent=wait;b.classList.add('busy')}err('');reopen();
+ let ok=false;try{const r=await fetch(op,{method:'POST',body:JSON.stringify(body)});if(!r.ok)throw 0;S=await r.json();last='';ok=!S.error&&!S.busy;open=null;
+  if(S.needNet){busy=false;on();draw();net();if(await sure('网络好像不对',S.needNet+'。这时候继续，可能登录失败，或者触发谷歌的安全检查。','仍要继续'))return call(op,{...body,net:true},wait);return false}
+  kill=S.busy?{op,body:{...body,close:undefined},procs:S.busy,why:S.error}:null;
+  tell(S,!kill);if(S.reopen&&S.reopen.length)reopen(S.reopen);if(kill||ok&&op!='add')mode=null}
  catch{busy=false;gone();return false}
- busy=false;draw();running();if(ok&&due())quota();return ok}
+ busy=false;on();draw();running();if(ok&&due())quota();return ok}
+function tell(d,e=true){if(d.error&&e)err(d.error);if(d.msg)toast(d.msg);if(d.note)note(d.note)}
+// 刷新状态在后台做，不禁用按钮；没有变化就不重画，免得正要点的按钮被换掉
+let last='',rBusy=false;
+async function refresh(){if(busy||dead||rBusy)return;rBusy=true;let t,d;try{const r=await fetch('state');if(!r.ok)throw 0;t=await r.text();d=JSON.parse(t)}catch{rBusy=false;gone();return}
+ rBusy=false;if(dead)return;if(S&&S.login)L0=S.login;tell(d);if(busy)return;if(t!=last){last=t;S=d;open=null;draw()}running();if(!d.error&&due())quota()}
 // 自动查额度：同一个号 3 小时最多一次（重开窗口也算），没查成也等 3 小时；手动点不限
 function due(){const a=S.accounts.find(a=>a.email.toLowerCase()==S.current.toLowerCase()),old=t=>Date.now()-t>108e5;return !!a&&old(a.quota?new Date(a.quota.at):0)&&old(qLast[a.email]||0)}
-function gone(){dead=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close());err('换号台已经退出，或者换成了另一个版本。这个窗口可以关掉了。');document.querySelectorAll('button').forEach(b=>b.disabled=true)}
+function gone(){dead=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close());err('换号台已经退出，或者换成了另一个版本。这个窗口可以关掉了。',true);document.querySelectorAll('button').forEach(b=>b.disabled=true)}
 async function quota(){if(qBusy||dead||!S||S.login)return;qBusy=true;qErr='';for(const a of S.accounts)if(a.email.toLowerCase()==S.current.toLowerCase())qLast[a.email]=Date.now();if(!busy)list();
  try{const r=await fetch('quota',{method:'POST',body:'{}'});const n=await r.json();qErr=n.error;if(!busy&&!S.login&&!n.login){S.accounts=n.accounts;S.current=n.current;if(!n.current&&qErr){err(qErr);qErr=''}}}catch{}
  qBusy=false;if(!busy&&!dead)list()}
@@ -113,7 +120,7 @@ function netView(){const d=$('doc'),l=N&&N.login;$('net').className='stat '+(nBu
  d.replaceChildren(el('h2',{textContent:'网络体检'}),...(N&&!nBusy?[el('dl',{},el('dt',{textContent:'授权、查额度'}),el('dd',{textContent:line(N.login)}),el('dt',{textContent:'终端直接运行'}),el('dd',{textContent:line(N.term)}),el('dt',{textContent:'结论'}),el('dd',{textContent:N.level=='ok'?'两边出口一致，都能连上谷歌':N.tip}))]:[el('p',{textContent:nBusy?'正在检查…':'没查成，请重新检查'})]),
   el('p',{className:'sub',textContent:'「终端直接运行」指终端里没有另外设代理时 agy 走的线路。出口 IP 用 Cloudflare 查，如果代理软件给不同网站分了不同线路，谷歌看到的 IP 可能不一样。'}),el('div',{className:'acts'},Object.assign(btn('重新检查',net),{disabled:nBusy})))}
 // 哪些程序还开着：不用等到点切换才知道
-async function running(){if(dead||document.hidden)return;try{const r=await fetch('running');const x=r.ok?await r.json():null;R=x&&x.procs;if(x&&!x.login&&S&&S.login&&!busy)call('state')}catch{R=null}if(!dead)runView()}
+async function running(){if(dead||document.hidden)return;try{const r=await fetch('running');const x=r.ok?await r.json():null;R=x&&x.procs;if(x&&!x.login&&S&&S.login&&!busy)refresh()}catch{R=null}if(!dead)runView()}
 function runView(){const c={};for(const p of R||[]){const n=p.desc.split('，')[0];c[n]=(c[n]||0)+1}const t=Object.entries(c).map(([n,k])=>n=='agy'?'agy '+k+' 个':n).join('、');
  $('run').className='stat '+(!R?'':t?'warn':'ok');$('run').replaceChildren(el('b',{textContent:!R?'程序状态查不到':t?t+' 开着':'程序都关了'}),'',el('span',{textContent:!R?'切换时会再检查一次':S&&S.login&&S.login.term?t?'登录用的终端先别关':'终端没弹出来，就点「重新打开终端」':S&&S.login?t?'授权完成前先关掉它们':'授权完成前先别打开':t?'切换、加号前要先关闭':'可以直接切换'}))}
 const short=g=>g.replace(/ models$/i,'').replace(' and ','/');
@@ -162,10 +169,10 @@ function dialog(){const d=$('dlg');if(!kill){if(d.open)d.close();return}const k=
   el('div',{className:'foot'},again,force,btn('取消',()=>{kill=null;draw()})));if(!d.open)d.showModal();again.focus()}
 $('dlg').addEventListener('cancel',e=>{e.preventDefault();if(!busy){kill=null;draw()}});
 $('add').onclick=()=>ask('添加新号','','下一步',n=>mode.how=='term'?call('term',{name:n},'正在打开终端…'):call('add',{name:n},'正在准备链接…'),'当前的号会自动保存，不用自己退出。','名字，可以不填，默认用邮箱名','web');
-addEventListener('focus',()=>{if(!busy&&!mode&&!kill&&!open&&S&&!S.login&&!$('sure').open)call('state')});
+addEventListener('focus',()=>{if(!busy&&!mode&&!kill&&!open&&S&&!S.login&&!$('sure').open)refresh()});
 addEventListener('click',()=>{if(open){open=null;list()}});addEventListener('keydown',e=>{if(e.key=='Escape'&&open){open=null;list()}});
 setInterval(()=>{if(S&&!busy&&!dead&&!open&&!S.login)list()},6e4);setInterval(()=>{if(!busy)running()},1e4);setInterval(()=>{if(!busy&&S&&S.login&&S.login.term)running()},3e3);document.addEventListener('visibilitychange',()=>{if(S&&!busy)running()});
 function live(){const E=new EventSource('alive');E.onerror=async()=>{E.close();try{if(!(await fetch('version')).ok)throw 0;setTimeout(live,1e3)}catch{gone()}}}
 if(innerWidth<800&&!sessionStorage.sized){sessionStorage.sized=1;try{resizeTo(920,780)}catch{}}
-live();call('state');net();
+live();refresh();net();
 </script></body></html>
